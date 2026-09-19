@@ -3075,21 +3075,24 @@ function OddsTab({ pool, lineups, mobile }) {
 // Every panel states its own source. A panel with no data says so rather than rendering empty.
 const H_BLUE = "#3b82f6", H_GREEN = "#22c55e", H_RED = "#ef4444", H_AMBER = "#f59e0b";
 
-function Panel({ n, title, sub, children, mobile }) {
+function Seg({ opts, v, set, mobile }) {
   return (
-    <div style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10, padding: mobile ? "12px 12px" : "14px 16px", marginBottom: 14 }}>
-      <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 2 }}>
-        <span style={{ fontFamily: MONO, fontSize: 10, color: "#f97316" }}>{n}</span>
-        <span style={{ fontSize: mobile ? 13 : 14, fontWeight: 700, color: "#fff" }}>{title}</span>
-      </div>
-      <div style={{ fontSize: 11, color: DIM, marginBottom: 10, lineHeight: 1.5 }}>{sub}</div>
-      {children}
-    </div>
+    <span style={{ display: "inline-flex", gap: 2, background: "#0a1424", border: `1px solid ${BORDER}`, borderRadius: 6, padding: 2 }}>
+      {opts.map(([k, label]) => (
+        <button key={k} onClick={() => set(k)} aria-pressed={v === k}
+          style={{ fontFamily: MONO, fontSize: mobile ? 9.5 : 10, letterSpacing: ".04em", border: 0, cursor: "pointer",
+            padding: mobile ? "4px 7px" : "4px 10px", borderRadius: 4,
+            background: v === k ? CARD : "transparent", color: v === k ? "#fff" : DIM, fontWeight: v === k ? 700 : 400 }}>
+          {label}
+        </button>
+      ))}
+    </span>
   );
 }
 
-function Bar({ v, max, color, h = 13 }) {
-  const w = Math.max(0, Math.min(100, (v / max) * 100));
+function Bar({ v, max, color, h = 13, lo = 0, floor = 0 }) {
+  const span = Math.max(max - lo, 1e-6);
+  const w = Math.max(0, Math.min(100, ((v - lo) / span) * (100 - floor) + floor));
   return (
     <span style={{ display: "block", flex: 1, height: h, background: "#0a1424", borderRadius: 3, overflow: "hidden" }}>
       <span style={{ display: "block", width: `${w}%`, height: "100%", background: color, borderRadius: "0 3px 3px 0" }} />
@@ -3101,139 +3104,294 @@ function Empty({ what }) {
   return <div style={{ fontSize: 11, color: DIM, fontStyle: "italic", padding: "8px 0" }}>No data for {what} in this build. The panel is intentionally blank rather than showing stale numbers.</div>;
 }
 
+function Panel({ n, title, sub, right, children, mobile }) {
+  return (
+    <div style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10, padding: mobile ? "12px 12px" : "14px 16px", marginBottom: 14 }}>
+      <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 2, flexWrap: "wrap" }}>
+        <span style={{ fontFamily: MONO, fontSize: 10, color: "#f97316" }}>{n}</span>
+        <span style={{ fontSize: mobile ? 13 : 14, fontWeight: 700, color: "#fff" }}>{title}</span>
+        <span style={{ marginLeft: "auto" }}>{right}</span>
+      </div>
+      <div style={{ fontSize: 11, color: DIM, marginBottom: 10, lineHeight: 1.5 }}>{sub}</div>
+      {children}
+    </div>
+  );
+}
+
+// heat chip for a single fixture cell — blue = good for the side you are viewing
+function fxChip(v, lo, hi, invert) {
+  let t = (v - lo) / Math.max(hi - lo, 1e-6);
+  if (invert) t = 1 - t;
+  t = Math.max(0, Math.min(1, t));
+  const a = (0.14 + t * 0.62).toFixed(2);
+  return `rgba(59,130,246,${a})`;
+}
+
 function HomeTab({ d, mobile }) {
-  if (!d) return <div style={{ fontSize: 12, color: DIM }}>dashboard.json not found. Run make_dashboard.py.</div>;
+  const [fxMode, setFxMode] = useState("att");
+  const [xpMode, setXpMode] = useState("xp");
+  const [spOpen, setSpOpen] = useState(false);
+
+  if (!d) return <div style={{ fontSize: 12, color: DIM }}>dashboard.json not found. Run make_dashboard_v2.py.</div>;
+  if (!d.meta) return (
+    <div style={{ fontSize: 12, color: DIM, lineHeight: 1.6 }}>
+      This build of the Home tab expects the v2 dashboard schema and the file on disk is the old one.
+      Rebuild it with <span style={{ fontFamily: MONO, color: TEXT }}>make_dashboard_v2.py</span>.
+    </div>
+  );
+
+  const M = d.meta, R = M.reliability || {};
   const row = { display: "flex", alignItems: "center", gap: 8, padding: "5px 0", borderBottom: `1px solid ${BORDER}` };
-  const nameCell = { width: mobile ? 92 : 118, fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
-  const numCell = { width: 40, textAlign: "right", fontSize: 12, fontFamily: MONO };
-  const chip = (v) => {
-    const a = Math.min(Math.abs(v) / 1.6, 1);
-    return v >= 0 ? `rgba(59,130,246,${(0.16 + a * 0.6).toFixed(2)})` : `rgba(239,68,68,${(0.16 + a * 0.6).toFixed(2)})`;
-  };
-  const maxLam = Math.max(...d.c1.flatMap(f => f.rows.map(r => r.lam)), 1);
-  const maxEase = Math.max(...d.c3.map(t => Math.abs(t.ease)), 1);
-  const maxX3 = Math.max(...d.c4.map(r => r.x3), 1);
+  const num = { width: 42, textAlign: "right", fontSize: 12, fontFamily: MONO };
+  const nameCell = { width: mobile ? 86 : 116, fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
+
+  // ── 01 next gameweek ──
+  const nx = d.next || [];
+  const maxF = Math.max(...nx.map(r => r.xgf), 1);
+
+  // ── 02 fixture difficulty ──
+  const att = fxMode === "att";
+  const fixt = [...(d.fixtures || [])].sort((a, b) => att ? b.att - a.att : a.def - b.def);
+  const cells = fixt.flatMap(t => t.fx.map(f => att ? f.xgf : f.xga));
+  const lo = Math.min(...cells), hi = Math.max(...cells);
+  // one "higher is better" scale so the attack and defence views are directly comparable
+  const good = t => att ? t.att : -t.def;
+  const goods = fixt.map(good);
+  const gLo = Math.min(...goods), gHi = Math.max(...goods);
+
+  // ── 03 expected points / value ──
+  const list = xpMode === "xp" ? (d.xpts || []) : (d.value || []);
+  const barVals = list.map(r => xpMode === "xp" ? r.xp : r.vpm);
+  const maxBar = Math.max(...barVals, 1), loBar = Math.min(...barVals);
+
+  // ── 04 outliers ──
+  const O = d.outliers || {};
+  const outCols = [
+    ["npxGI per 90", O.npxgi, H_BLUE, "non-penalty xG + xA"],
+    ["DefCon hit rate", O.defcon, H_GREEN, "P(clearing threshold)"],
+    ["Shots in box per 90", O.box, H_AMBER, "inside the area only"],
+  ];
+
+  const SP = (d.setpiece && d.setpiece.teams) || [];
+  const spShown = spOpen ? SP : SP.slice(0, 6);
 
   return (
     <div>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "baseline", marginBottom: 12 }}>
-        <span style={{ fontSize: 16, fontWeight: 800, color: "#fff" }}>Gameweek {d.gw}</span>
-        <span style={{ fontSize: 11, color: DIM }}>market pulled {String(d.built_at).slice(0, 10)} · projection {String(d.proj_generated).slice(0, 10)}</span>
+      {/* ── header ── */}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: mobile ? 6 : 10, alignItems: "baseline", marginBottom: 4 }}>
+        <span style={{ fontSize: 16, fontWeight: 800, color: "#fff" }}>Gameweek {M.gw}</span>
+        {M.current_gw && M.current_gw !== M.gw && (
+          <span style={{ fontFamily: MONO, fontSize: 10, color: H_AMBER, border: `1px solid ${H_AMBER}55`,
+            borderRadius: 4, padding: "1px 6px" }}>
+            GW{M.current_gw} {M.current_state === "in_progress" ? "in progress" : "complete"}
+          </span>
+        )}
+        <span style={{ fontSize: 11, color: DIM }}>
+          planning {M.horizon} gameweeks · built {String(M.built_at).slice(0, 10)}
+        </span>
+      </div>
+      <div style={{ fontSize: 10.5, color: "#475569", marginBottom: 14, lineHeight: 1.6, fontFamily: MONO }}>
+        form read through GW{M.data_through} ({M.data_through} games) — reliability of that sample:
+        {" "}team xG <span style={{ color: DIM }}>{R.xg}</span>
+        {" · "}team xGC <span style={{ color: DIM }}>{R.xgc}</span>
+        {" · "}DefCon rate <span style={{ color: H_GREEN }}>{R.defcon}</span>
+        <span style={{ color: "#334155" }}> — trust the DefCon column about three times as far as the defensive one.</span>
       </div>
 
-      <Panel n="01" title="Implied goal rate by team" sub={`Expected goals each side scores, solved jointly from Kalshi match and totals prices. Grouped by fixture, highest first.`} mobile={mobile}>
-        {d.c1.map(f => (
-          <div key={f.fx} style={{ display: "grid", gridTemplateColumns: mobile ? "72px 1fr" : "84px 1fr", gap: 10, alignItems: "center", padding: "6px 0", borderBottom: `1px solid ${BORDER}` }}>
-            <div style={{ fontSize: 10, color: DIM, fontFamily: MONO }}>{f.fx}</div>
-            <div>
-              {f.rows.map(r => (
-                <div key={r.t} style={{ display: "flex", alignItems: "center", gap: 8, margin: "2px 0" }}>
-                  <span style={{ width: 34, fontSize: 11, fontWeight: 700 }}>{r.t}</span>
-                  <Bar v={r.lam} max={maxLam} color={H_BLUE} />
-                  <span style={{ width: 30, textAlign: "right", fontSize: 11, fontFamily: MONO }}>{r.lam.toFixed(2)}</span>
+      {/* ── 01 next gameweek ── */}
+      <Panel n="01" mobile={mobile}
+        title={`Gameweek ${M.gw} — projected goal rates`}
+        sub={d.market && d.market.available
+          ? `Market-implied, solved from ${d.market.source}. Highest first.`
+          : (d.market ? d.market.note : "")}
+        right={<span style={{ fontFamily: MONO, fontSize: 9.5, color: d.market && d.market.available ? H_GREEN : DIM,
+          border: `1px solid ${BORDER}`, borderRadius: 4, padding: "2px 7px" }}>
+          {d.market && d.market.available ? "market" : "model"}
+        </span>}>
+        {nx.map(r => (
+          <div key={r.t} style={row}>
+            <span style={{ width: 34, fontSize: 11, fontWeight: 700 }}>{r.t}</span>
+            <span style={{ width: mobile ? 50 : 62, fontSize: 10, color: DIM }}>{r.ha} v {r.opp}</span>
+            <Bar v={r.xgf} max={maxF} color={H_BLUE} />
+            <span style={num}>{r.xgf.toFixed(2)}</span>
+            {!mobile && <span style={{ width: 54, textAlign: "right", fontSize: 10, color: DIM, fontFamily: MONO }}>
+              {r.xga.toFixed(2)} ag
+            </span>}
+            <span style={{ width: 40, textAlign: "right", fontSize: 11, fontFamily: MONO, color: H_GREEN }}>
+              {Math.round(r.pcs * 100)}%
+            </span>
+          </div>
+        ))}
+        <div style={{ fontSize: 10, color: "#475569", marginTop: 8, fontStyle: "italic" }}>
+          Right-hand column is clean-sheet probability under a Poisson assumption.
+        </div>
+      </Panel>
+
+      {/* ── 02 fixture difficulty ── */}
+      <Panel n="02" mobile={mobile}
+        title={`Fixture difficulty, GW${M.gw}–${M.gw + M.horizon - 1}`}
+        sub={(M.notes && M.notes.fixtures) || ""}
+        right={<Seg mobile={mobile} v={fxMode} set={setFxMode}
+          opts={[["att", "for attackers"], ["def", "for defenders"]]} />}>
+        {fixt.map(t => (
+          <div key={t.t} style={{ display: "grid", gridTemplateColumns: mobile ? "32px 1fr 44px" : "38px 92px 1fr 52px",
+            gap: 7, alignItems: "center", padding: "5px 0", borderBottom: `1px solid ${BORDER}` }}>
+            <div style={{ fontSize: 11, fontWeight: 700 }}>{t.t}</div>
+            {!mobile && <Bar h={11} color={att ? H_BLUE : H_GREEN}
+              v={good(t)} lo={gLo} max={gHi} floor={8} />}
+            <div style={{ display: "flex", gap: 3, alignItems: "center", flexWrap: "wrap" }}>
+              {t.fx.map(f => (
+                <span key={f.gw}
+                  title={`GW${f.gw} ${f.ha} v ${f.opp} — ${f.xgf.toFixed(2)} xG for, ${f.xga.toFixed(2)} against, ${Math.round(f.pcs * 100)}% clean sheet`}
+                  style={{ fontSize: 9.5, padding: "2px 5px", borderRadius: 3, fontFamily: MONO, whiteSpace: "nowrap",
+                    background: fxChip(att ? f.xgf : f.xga, lo, hi, !att), color: TEXT }}>
+                  {f.opp}{f.ha === "A" ? <span style={{ opacity: .55 }}>·a</span> : ""}
+                </span>
+              ))}
+            </div>
+            <div style={{ textAlign: "right", fontSize: 11, fontFamily: MONO, color: att ? H_BLUE : H_GREEN }}>
+              {att ? t.att.toFixed(1) : t.def.toFixed(1)}
+            </div>
+          </div>
+        ))}
+        <div style={{ fontSize: 10, color: "#475569", marginTop: 9, lineHeight: 1.5, fontStyle: "italic" }}>
+          Attack and defence are scored separately because one fixture can be good for a club's forwards and bad for
+          its defenders. Totals are projected xG over the {M.horizon} gameweeks{att ? " scored" : " conceded"};
+          {att ? " higher is better." : " lower is better."} Home games this window range
+          {" "}{Math.min(...fixt.map(t => t.nH))}&ndash;{Math.max(...fixt.map(t => t.nH))} per club.
+        </div>
+      </Panel>
+
+      {/* ── 03 expected points ── */}
+      <Panel n="03" mobile={mobile}
+        title={`Best picks, GW${M.gw}–${M.gw + M.horizon - 1}`}
+        sub={(M.notes && M.notes.xpts) || ""}
+        right={<Seg mobile={mobile} v={xpMode} set={setXpMode}
+          opts={[["xp", "total points"], ["vpm", "per £m"]]} />}>
+        {list.map((r, i) => (
+          <div key={r.n + r.t} style={row}>
+            <span style={{ width: 16, fontSize: 10, color: DIM, fontFamily: MONO }}>{i + 1}</span>
+            <span style={nameCell}>{r.n}{r.flag ? <span style={{ color: H_AMBER, fontSize: 9 }}> ●</span> : null}</span>
+            <span style={{ width: 28, fontSize: 10, color: DIM }}>{r.t}</span>
+            {!mobile && <span style={{ width: 26, fontSize: 10, color: DIM }}>{r.pos}</span>}
+            <span style={{ width: 30, fontSize: 10, color: DIM, fontFamily: MONO }}>{r.pr.toFixed(1)}</span>
+            {!mobile && <span style={{ width: 38, fontSize: 10, color: DIM, fontFamily: MONO }}>{r.own.toFixed(1)}%</span>}
+            <Bar v={xpMode === "xp" ? r.xp : r.vpm} max={maxBar} lo={loBar} floor={8} color={xpMode === "xp" ? H_BLUE : H_GREEN} />
+            <span style={num}>{xpMode === "xp" ? r.xp.toFixed(1) : r.vpm.toFixed(2)}</span>
+            {!mobile && <span style={{ width: 54, textAlign: "right", fontSize: 10, color: DIM, fontFamily: MONO, whiteSpace: "nowrap" }}>
+              {xpMode === "xp" ? `${r.vpm.toFixed(2)}/m` : `${r.xp.toFixed(1)} tot`}
+            </span>}
+          </div>
+        ))}
+        <div style={{ fontSize: 10, color: "#475569", marginTop: 9, fontStyle: "italic" }}>
+          {xpMode === "xp"
+            ? "Ranked on total projected points. Switch to per £m for the value order — it reorders this list substantially, because the projection correlates only 0.39 with price."
+            : "Ranked on points per £m, filtered to players projected above 3.4 points a gameweek so it is not cheap bench fodder. An amber dot marks a player currently carrying a flag."}
+        </div>
+      </Panel>
+
+      {/* ── 04 outliers ── */}
+      <Panel n="04" mobile={mobile}
+        title={`Form through GW${M.data_through}`}
+        sub={(M.notes && M.notes.outliers) || ""}>
+        <div style={{ display: "grid", gridTemplateColumns: mobile ? "1fr" : "repeat(3,minmax(0,1fr))", gap: 10 }}>
+          {outCols.map(([label, listc, col, hint]) => (
+            <div key={label} style={{ background: "#0a1424", borderRadius: 8, padding: "9px 11px" }}>
+              <div style={{ fontSize: 10.5, color: TEXT, fontWeight: 700, marginBottom: 1 }}>{label}</div>
+              <div style={{ fontSize: 9.5, color: "#475569", marginBottom: 7 }}>{hint}</div>
+              {(listc || []).map(p => (
+                <div key={p.n} style={{ padding: "4px 0", borderBottom: `1px solid #10203a` }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 6 }}>
+                    <span style={{ fontSize: 11.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {p.n} <span style={{ color: DIM, fontSize: 9 }}>{p.t} {p.pos}</span>
+                    </span>
+                    <span style={{ fontSize: 11.5, fontWeight: 700, fontFamily: MONO, color: col }}>
+                      {label.startsWith("DefCon") ? `${Math.round(p.v * 100)}%` : p.v.toFixed(2)}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 9.5, color: "#475569", fontFamily: MONO }}>
+                    {p.sub} · £{p.pr.toFixed(1)}m · {p.own.toFixed(1)}%
+                  </div>
                 </div>
               ))}
             </div>
-          </div>
-        ))}
+          ))}
+        </div>
       </Panel>
 
-      <Panel n="02" title="Clean sheet probability" sub="Market-implied, highest first. All 20 teams." mobile={mobile}>
-        {d.c2.map(r => (
-          <div key={r.t + r.opp} style={row}>
-            <span style={{ width: 34, fontSize: 11, fontWeight: 700 }}>{r.t}</span>
-            <span style={{ width: mobile ? 52 : 64, fontSize: 10, color: DIM }}>{r.ha} v {r.opp}</span>
-            <Bar v={r.cs} max={0.5} color={H_GREEN} />
-            <span style={numCell}>{(r.cs * 100).toFixed(0)}%</span>
-          </div>
-        ))}
-      </Panel>
-
-      <Panel n="03" title="Fixture ease, next three gameweeks" sub={`Expected goals scored minus conceded. Easiest first. ${d.notes.ease}.`} mobile={mobile}>
-        {d.c3.map(t => (
-          <div key={t.t} style={{ display: "grid", gridTemplateColumns: mobile ? "34px 60px 1fr" : "40px 88px 1fr", gap: 8, alignItems: "center", padding: "5px 0", borderBottom: `1px solid ${BORDER}` }}>
-            <div style={{ fontSize: 11, fontWeight: 700 }}>{t.t}</div>
-            <div style={{ display: "flex", justifyContent: "center" }}>
-              <span style={{ width: "50%", display: "flex", justifyContent: "flex-end" }}>{t.ease < 0 && <span style={{ height: 11, width: `${(Math.abs(t.ease) / maxEase) * 100}%`, background: H_RED, borderRadius: "2px 0 0 2px" }} />}</span>
-              <span style={{ width: "50%" }}>{t.ease >= 0 && <span style={{ display: "block", height: 11, width: `${(t.ease / maxEase) * 100}%`, background: H_BLUE, borderRadius: "0 2px 2px 0" }} />}</span>
+      {/* ── 05 set pieces ── */}
+      <Panel n="05" mobile={mobile}
+        title="Set-piece targeting"
+        sub={(M.notes && M.notes.setpiece) || ""}>
+        {spShown.map(t => (
+          <div key={t.t} style={{ padding: "7px 0", borderBottom: `1px solid ${BORDER}` }}>
+            <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 3, flexWrap: "wrap" }}>
+              <span style={{ width: 34, fontSize: 11, fontWeight: 700 }}>{t.t}</span>
+              <span style={{ fontSize: 10, color: DIM, fontFamily: MONO }}>{t.sh} shots · {t.xg.toFixed(2)} xG</span>
+              {t.dl.length > 0 && (
+                <span style={{ fontSize: 10, color: "#475569", marginLeft: "auto" }}>
+                  delivered by <span style={{ color: DIM }}>{t.dl.map(x => x.n.split(" ").slice(-1)[0]).join(", ")}</span>
+                </span>
+              )}
             </div>
-            <div style={{ display: "flex", gap: 4, alignItems: "center", flexWrap: "wrap" }}>
-              {t.fx.map(f => (
-                <span key={f.gw} title={`GW${f.gw} ${f.ha} v ${f.opp}: ${f.lf} for, ${f.la} against`}
-                  style={{ fontSize: 9.5, padding: "2px 5px", borderRadius: 3, background: chip(f.d), color: TEXT, fontFamily: MONO, whiteSpace: "nowrap" }}>
-                  {f.opp}{f.ha === "A" ? <span style={{ color: DIM }}>·a</span> : ""}
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", paddingLeft: mobile ? 0 : 42 }}>
+              {t.tg.map(g => (
+                <span key={g.n} title={`${g.sh} dead-ball shots, ${g.hd} headed, ${g.xg.toFixed(2)} xG`}
+                  style={{ fontSize: 10.5, padding: "3px 7px", borderRadius: 4, background: "#0a1424",
+                    border: `1px solid ${BORDER}`, whiteSpace: "nowrap" }}>
+                  {g.n}
+                  <span style={{ color: DIM, fontFamily: MONO, fontSize: 9.5 }}> {g.sh}sh</span>
+                  {g.hd > 0 && <span style={{ color: H_AMBER, fontFamily: MONO, fontSize: 9.5 }}> {g.hd}hd</span>}
+                  <span style={{ color: H_BLUE, fontFamily: MONO, fontSize: 9.5 }}> {g.xg.toFixed(2)}</span>
+                  {g.pr ? <span style={{ color: "#475569", fontFamily: MONO, fontSize: 9.5 }}> £{g.pr.toFixed(1)}</span> : null}
                 </span>
               ))}
-              <span style={{ fontSize: 10, color: DIM, marginLeft: 2, fontFamily: MONO }}>{t.ease > 0 ? "+" : ""}{t.ease.toFixed(2)}</span>
             </div>
           </div>
         ))}
-      </Panel>
-
-      <Panel n="04" title="Top 15 by expected points, next three gameweeks" sub="Model xPts. Fixture rates for the next gameweek are market-anchored." mobile={mobile}>
-        {d.c4.map((r, i) => (
-          <div key={r.n + r.t} style={row}>
-            <span style={{ width: 18, fontSize: 10, color: DIM, fontFamily: MONO }}>{i + 1}</span>
-            <span style={nameCell}>{r.n}</span>
-            <span style={{ width: 30, fontSize: 10, color: DIM }}>{r.t}</span>
-            <span style={{ width: 28, fontSize: 10, color: DIM }}>{r.pos}</span>
-            <span style={{ width: 30, fontSize: 10, color: DIM, fontFamily: MONO }}>{r.pr.toFixed(1)}</span>
-            {!mobile && <span style={{ width: 40, fontSize: 10, color: DIM, fontFamily: MONO }}>{r.own.toFixed(1)}%</span>}
-            <Bar v={r.x3} max={maxX3} color={H_BLUE} />
-            <span style={numCell}>{r.x3.toFixed(1)}</span>
-          </div>
-        ))}
-      </Panel>
-
-      <Panel n="05" title={`Gameweek ${d.gw - 1} outliers`} sub="Highest by each measure. Read threat next to xG: high xG on low threat is one big chance and does not repeat." mobile={mobile}>
-        {(!d.c5 || !d.c5.dc || !d.c5.dc.length) ? <Empty what="last gameweek" /> : (
-          <div style={{ display: "grid", gridTemplateColumns: mobile ? "1fr" : "repeat(3,minmax(0,1fr))", gap: 10 }}>
-            {[["xG + xA", d.c5.xgi, H_BLUE], ["Defensive contribution", d.c5.dc, H_GREEN], ["Opta threat", d.c5.threat, H_AMBER]].map(([label, list, col]) => (
-              <div key={label} style={{ background: "#0a1424", borderRadius: 8, padding: "9px 11px" }}>
-                <div style={{ fontSize: 10, color: DIM, marginBottom: 7 }}>{label}</div>
-                {(list || []).map(p => (
-                  <div key={p.n} style={{ display: "flex", justifyContent: "space-between", gap: 6, padding: "3px 0" }}>
-                    <span style={{ fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.n} <span style={{ color: DIM, fontSize: 9 }}>{p.t}</span></span>
-                    <span style={{ fontSize: 11, fontWeight: 700, fontFamily: MONO, color: col }}>{p.v}</span>
-                  </div>
-                ))}
-              </div>
-            ))}
-          </div>
+        {SP.length > 6 && (
+          <button onClick={() => setSpOpen(o => !o)}
+            style={{ marginTop: 9, background: "transparent", border: `1px solid ${BORDER}`, borderRadius: 5,
+              color: DIM, fontFamily: MONO, fontSize: 10, padding: "5px 10px", cursor: "pointer" }}>
+            {spOpen ? "show fewer" : `show all ${SP.length} clubs`}
+          </button>
         )}
-        <div style={{ fontSize: 10, color: "#475569", marginTop: 9, lineHeight: 1.5, fontStyle: "italic" }}>{d.notes.threat}</div>
+        <div style={{ fontSize: 10, color: "#475569", marginTop: 9, lineHeight: 1.5, fontStyle: "italic" }}>
+          Volume is not quality: a player with many dead-ball shots but little xG is arriving on deliveries that land
+          in poor positions. Sorted by total dead-ball xG created.
+        </div>
       </Panel>
 
-      <Panel n="06" title="Anytime goalscorer" sub={`Bookmaker odds via The Odds API — ${d.notes.goalscorer}.`} mobile={mobile}>
-        {(!d.c6 || !d.c6.length) ? <Empty what="anytime goalscorer" /> : d.c6.map(r => (
-          <div key={r.n + r.fx} style={row}>
-            <span style={nameCell}>{r.n}</span>
-            <span style={{ width: 62, fontSize: 10, color: DIM, fontFamily: MONO }}>{r.fx}</span>
-            <Bar v={r.p} max={0.8} color={H_AMBER} />
-            <span style={numCell}>{(r.p * 100).toFixed(0)}%</span>
-          </div>
-        ))}
-      </Panel>
-
-      <Panel n="07" title="Availability" sub="Ruled out ranked by ownership; doubtful ranked by expected points at risk over the next three gameweeks." mobile={mobile}>
-        <div style={{ fontSize: 10, color: H_RED, marginBottom: 5, fontWeight: 700 }}>Ruled out</div>
-        <ul style={{ margin: "0 0 12px", paddingLeft: 17, fontSize: 12, lineHeight: 1.7 }}>
-          {(d.inj.out || []).map(r => (
-            <li key={r.n} style={{ marginBottom: 3 }}>
-              <span style={{ fontWeight: 700 }}>{r.n}</span> <span style={{ color: DIM, fontSize: 10 }}>{r.t}</span> — <span style={{ color: DIM }}>{r.news}</span>
-              <span style={{ color: "#475569", fontSize: 10 }}> · {r.own.toFixed(1)}% owned</span>
-            </li>
-          ))}
-        </ul>
-        <div style={{ fontSize: 10, color: H_AMBER, marginBottom: 5, fontWeight: 700 }}>Doubtful</div>
-        <ul style={{ margin: 0, paddingLeft: 17, fontSize: 12, lineHeight: 1.7 }}>
-          {(d.inj.doubtful || []).map(r => (
-            <li key={r.n} style={{ marginBottom: 3 }}>
-              <span style={{ fontWeight: 700 }}>{r.n}</span> <span style={{ color: DIM, fontSize: 10 }}>{r.t}</span> — <span style={{ color: DIM }}>{r.news}</span>
-              <span style={{ color: "#475569", fontSize: 10 }}> · {r.own.toFixed(1)}% owned · {r.risk.toFixed(1)} xPts at risk</span>
-            </li>
-          ))}
-        </ul>
+      {/* ── 06 availability ── */}
+      <Panel n="06" mobile={mobile}
+        title="Availability"
+        sub={`Ruled out for all ${M.horizon} gameweeks, then players missing part of the window, ranked by the points at stake. Return dates are parsed from the FPL feed.`}>
+        {(d.inj.out || []).length > 0 && <>
+          <div style={{ fontSize: 10, color: H_RED, marginBottom: 5, fontWeight: 700 }}>Out for the whole window</div>
+          <ul style={{ margin: "0 0 12px", paddingLeft: 17, fontSize: 12, lineHeight: 1.7 }}>
+            {d.inj.out.map(r => (
+              <li key={r.n} style={{ marginBottom: 3 }}>
+                <span style={{ fontWeight: 700 }}>{r.n}</span> <span style={{ color: DIM, fontSize: 10 }}>{r.t}</span>
+                {" — "}<span style={{ color: DIM }}>{r.news}</span>
+                <span style={{ color: "#475569", fontSize: 10 }}> · {r.own.toFixed(1)}% owned</span>
+              </li>
+            ))}
+          </ul>
+        </>}
+        <div style={{ fontSize: 10, color: H_AMBER, marginBottom: 5, fontWeight: 700 }}>Missing part of the window</div>
+        {(d.inj.doubtful || []).length === 0 ? <Empty what="doubtful players" /> : (
+          <ul style={{ margin: 0, paddingLeft: 17, fontSize: 12, lineHeight: 1.7 }}>
+            {d.inj.doubtful.map(r => (
+              <li key={r.n} style={{ marginBottom: 3 }}>
+                <span style={{ fontWeight: 700 }}>{r.n}</span> <span style={{ color: DIM, fontSize: 10 }}>{r.t}</span>
+                {" — "}<span style={{ color: DIM }}>{r.news || "flagged"}</span>
+                <span style={{ color: "#475569", fontSize: 10 }}>
+                  {" "}· available {r.gw} of {M.horizon} · {r.own.toFixed(1)}% owned · {r.risk.toFixed(1)} xPts
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
       </Panel>
     </div>
   );
