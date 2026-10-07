@@ -41,7 +41,7 @@ const cleanCluster = (c) => (c || "").replace(/_\d+$/, "").replace(/_/g, " ");
 // emitting a five-gameweek file would have rendered three of the five and silently
 // mislabelled every total. Set once on load from players.json; everything reads it.
 let HORIZON = 3, GW_FROM = 1;
-const setHorizon = (n, from) => { HORIZON = Math.max(1, Math.min(12, n | 0)); GW_FROM = from || 1; };
+const setHorizon = (n, from) => { HORIZON = Math.max(1, Math.min(12, n | 0)); GW_FROM = from || 1; NEXT_MD = currentNextMd(); };
 const GW_IDX = () => Array.from({ length: HORIZON }, (_, i) => i);
 const gwLabel = (i) => `GW${GW_FROM + i}`;
 const spanLabel = () => `${gwLabel(0)}–${gwLabel(HORIZON - 1)}`;
@@ -175,8 +175,8 @@ const csFromFixture = f => (f ? f.oddsWin * 0.72 + f.oddsDraw * 0.28 : 0);
 const GW_DEADLINES = [
   "2026-08-21T17:30:00Z", "2026-08-28T17:30:00Z", "2026-09-04T17:30:00Z",
   "2026-09-12T12:30:00Z", "2026-09-18T17:30:00Z", "2026-10-10T10:00:00Z",
-  "2026-10-17T10:00:00Z", "2026-10-23T17:30:00Z", "2026-10-31T11:30:00Z",
-  "2026-11-07T14:00:00Z", "2026-11-21T14:00:00Z", "2026-11-28T14:00:00Z",
+  "2026-10-17T10:00:00Z", "2026-10-23T17:30:00Z", "2026-10-31T11:00:00Z",
+  "2026-11-06T18:30:00Z", "2026-11-21T11:00:00Z", "2026-11-27T18:30:00Z",
 ].map(x => new Date(x).getTime());
 function currentNextMd() {
   const t = Date.now();
@@ -184,7 +184,8 @@ function currentNextMd() {
   if (i < 0) return HORIZON - 1;
   return Math.min(Math.max(i - (GW_FROM - 1), 0), HORIZON - 1);
 }
-const NEXT_MD = currentNextMd();
+// Recomputed by setHorizon once players.json has set GW_FROM; computing it at module load used GW_FROM=1.
+let NEXT_MD = 0;
 // Date range for horizon slot i, derived from the real deadline list rather than a
 // hardcoded array. There used to be three separate copies of ["Aug 21-24", ...] and
 // they all still said GW1-3 after the projection had moved to GW4.
@@ -336,7 +337,7 @@ function FilterPanel({ F, setF, show, setShow, pool }) {
   const pills = [];
   Object.keys(F.roles).forEach(k=>{ if(F.roles[k]) pills.push([(ROLE_DEFS.find(d=>d[0]===k)||[,k])[1], ()=>toggleRole(k)]); });
   if(F.smart) pills.push([(SMART_DEFS.find(d=>d[0]===F.smart)||[,F.smart])[1], ()=>set("smart",null)]);
-  if(F.md!=null) pills.push([`MD${F.md+1}`, ()=>set("md",null)]);
+  if(F.md!=null) pills.push([gwLabel(F.md), ()=>set("md",null)]);
   if(F.fixStr!=="all") pills.push([`Fix: ${F.fixStr}`, ()=>set("fixStr","all")]);
   if(F.teamPlay!=="All") pills.push([`Team: ${F.teamPlay.replace(/_/g," ")}`, ()=>set("teamPlay","All")]);
   if(F.oppPlay!=="All") pills.push([`Opp: ${F.oppPlay.replace(/_/g," ")}`, ()=>set("oppPlay","All")]);
@@ -406,7 +407,7 @@ function PlayerTableTab({ players, selected, setSelected, riskMode, setRiskMode,
                           ownMax, setOwnMax, priceMax, setPriceMax, mispricedOnly, setMispricedOnly,
                           F, setF, showFilters, setShowFilters, allPlayers, mobile, dataTimestamp, watch, toggleWatch }) {
   const refreshed = dataTimestamp
-    ? new Date(dataTimestamp).toLocaleString("en-US", { timeZone:"Asia/Kuala_Lumpur", month:"short", day:"numeric", year:"numeric", hour:"numeric", minute:"2-digit", hour12:true })
+    ? new Date(dataTimestamp).toLocaleString("en-GB", { timeZone:"Europe/London", month:"short", day:"numeric", year:"numeric", hour:"2-digit", minute:"2-digit", timeZoneName:"short" })
     : null;
   const riskLabel = { safe:"🛡️ Safe", balanced:"⚖️ Balanced", diff:"🎯 Differential" };
   const riskDesc  = { safe:`15th percentile over ${spanLabel()} — what a bad run still returns`,
@@ -466,7 +467,7 @@ function PlayerTableTab({ players, selected, setSelected, riskMode, setRiskMode,
       </div>
 
       {/* last updated */}
-      {refreshed && <div style={{ textAlign:"right", fontSize:11, color:"#64748b", margin:"6px 0" }}>Projections generated: {refreshed} MYT · rebuilt manually from the FPL API</div>}
+      {refreshed && <div style={{ textAlign:"right", fontSize:11, color:"#64748b", margin:"6px 0" }}>Projections generated: {refreshed} · v3 model · FPL API, Understat, Kalshi</div>}
 
       {/* table — empty-state meme, else mobile cards / desktop grid */}
       {players.length === 0 ? (
@@ -520,7 +521,7 @@ function PlayerTableTab({ players, selected, setSelected, riskMode, setRiskMode,
           {SH("vapm","VAPM","right",`Value above the appearance baseline: (${HORIZON}-gameweek xPts − ${2*HORIZON}) ÷ price. Strips the 2 pts/GW every starter earns for turning up, so it ranks by what you are actually paying for. Use it for your XI.`)}
           {GW_IDX().map(i => <div key={`h${i}`} style={{display:"contents"}}>{SH(`md${i}`, gwLabel(i), "right", `Projected xPts in ${gwLabel(i)}`)}</div>)}
           {SH("haul","HAUL","right","Expected number of 10+ point gameweeks over the horizon, from the convolved points distribution — not the mean rescaled. Over a multi-gameweek total the 85th percentile is almost perfectly correlated with the mean (r ≈ 0.995 within position), so the ceiling cannot find you a differential. The count of haul gameweeks can: it separates keepers and defenders in particular, where it correlates with the mean at only 0.42 and 0.86.")}
-          {SH("blend","BLEND","right","Ranking blend: 0.35 × this model + 0.65 × last season's total points, both z-scored. Replaying 2025/26 GW1–6, last season's points out-ranked the model on its own (Spearman 0.713 vs 0.683) and the blend beat both (0.718, and 8 of the true top 20 against 7 for either alone). Use it as a second opinion on the top of the table, not as a points estimate.")}
+          {SH("blend","BLEND","right","Retired with the old model: the current model already carries last season into its rates, so this column is 0 for everyone.")}
           {SH("own","OWN")}
           {SH("tier","TIER","center")}
           <div style={{textAlign:"right"}}>FIX</div>
@@ -695,7 +696,7 @@ function PlayerDetail({ p, riskMode, onClose, watch, toggleWatch }) {
           <div style={{ fontSize:9, letterSpacing:3, color:DIM, marginBottom:10 }}>MODEL DEEP DIVE</div>
           <ul style={{ margin:0, paddingLeft:16, fontSize:11, color:"#c8c8c8", lineHeight:1.7 }}>
             <li>npxG/90 <b style={{color:TEXT}}>{(p.xGp90||0).toFixed(3)}</b> · xA/90 <b style={{color:TEXT}}>{(p.xAp90||0).toFixed(3)}</b> <span style={{color:DIM}}>(shrunk, penalties split out)</span></li>
-            <li>xMins <b style={{color:TEXT}}>{Math.round(p.xm90 ?? pred.E_mins)}'</b> · <span title="P(3+ starts in the first six gameweeks) — the classifier's actual target. NOT the probability he starts this particular match; a player at 97% here can still be starting only ~71% of games. Read xMins for that." style={{cursor:"help",borderBottom:"1px dotted #64748b"}}>regular starter</span> <b style={{color:TEXT}}>{((p.startProb??0)*100).toFixed(0)}%</b></li>
+            <li>xMins <b style={{color:TEXT}}>{Math.round(p.xm90 ?? pred.E_mins)}'</b> · <span title="P(starts the next gameweek): from his starts in the last four gameweeks (2025-26 early-season rates), times availability, then scaled so his club fields eleven starters." style={{cursor:"help",borderBottom:"1px dotted #64748b"}}>P(start next GW)</span> <b style={{color:TEXT}}>{((p.startProb??0)*100).toFixed(0)}%</b></li>
             <li>Clean-sheet prob <b style={{color:TEXT}}>{Math.round((pred.csP||0)*100)}%</b> · team goals vs league avg <b style={{color:TEXT}}>×{(pred.goalP||1).toFixed(2)}</b></li>
             <li>xPts per £m <b style={{color:TEXT}}>{(pred.value||0).toFixed(2)}</b> · VAPM <b style={{color:TEXT}}>{(pred.vapm||0).toFixed(2)}</b></li>
             <li>Tier <b style={{color:p.tier==="S"?"#fbbf24":TEXT}}>{p.tier||"-"}</b> (score {p.tier_score ?? "—"})</li>
@@ -1160,7 +1161,7 @@ function buildOptimalSquads(pool) {
   const defs = {
     safe: {
       label: "Safe — Minutes Certainty",
-      description: "Maximise points, but only over players the minutes model is confident in: 72+ projected minutes, and 90%+ to be a regular starter. Note the second condition is weaker than it sounds — it is P(3+ starts in six gameweeks), not P(starts this match). xMins is the binding one.",
+      description: "Maximise points, but only over players the minutes model is confident in: 72+ expected minutes next gameweek and 90%+ to start it. Start probability comes from starts in the last four gameweeks, so a player just back from injury will not qualify yet.",
       objective: "max XI Σ xPts  s.t.  xMins ≥ 72, P(regular) ≥ 0.90",
       score: X, sp: 0.90,
       opts: { candFilter: p => (p.xm90 || 0) >= 72, benchSpMin: 0.85, benchMinPts: 8 },
@@ -1779,10 +1780,10 @@ function MethodTab({ analytics }) {
         <div style={{ fontSize:10, letterSpacing:3, color:OR, marginBottom:8, fontFamily:MONO }}>TL;DR</div>
         <div style={{ fontSize:14.5, lineHeight:1.65, color:"#e2e8f0" }}>
           FPL SCOUT builds expected points from the ground up. It does not regress on FPL points — it models each scoring event's probability and sums them, so the output is a distribution rather than a single number. <b style={{ color:"#fff" }}>Every number has a source. Every pick has a reason.</b>
-          <div style={{ marginTop:10, fontSize:12.5, color:"#94a3b8" }}>Current scope: xPts covers <b style={{color:"#fff"}}>{spanLabel()}</b>, so every player is compared over the same {HORIZON} fixtures. Fixture difficulty is not a rating — it is a parameter inside a fitted goal model. Expected minutes come from a model validated out of sample at <b style={{color:"#fff"}}>AUC 0.856</b>.</div>
+          <div style={{ marginTop:10, fontSize:12.5, color:"#94a3b8" }}>Current scope: xPts covers <b style={{color:"#fff"}}>{spanLabel()}</b>, so every player is compared over the same {HORIZON} fixtures. Team strength blends this season&rsquo;s games with last season&rsquo;s ratings; the next gameweek is anchored on Kalshi prices; start probabilities come from recent starts, scaled so every club fields eleven.</div>
         </div>
         <div style={{ display:"flex", gap:8, marginTop:14, flexWrap:"wrap" }}>
-          {["Dixon-Coles goal model","fitted expected minutes","full points distribution"].map(t=>(
+          {["team model with last-season prior","Kalshi next-gameweek anchor","full points distribution"].map(t=>(
             <span key={t} style={{ background:"#0a1322", border:`1px solid ${BORDER}`, borderRadius:20, padding:"6px 14px", fontSize:12, color:"#fff", fontWeight:600 }}>{t}</span>
           ))}
         </div>
@@ -1799,13 +1800,15 @@ function MethodTab({ analytics }) {
         </ul>
         <MtNote>Scoring rules are read from <code>game_config.scoring</code> at runtime rather than hard-coded — they have changed twice in two seasons.</MtNote>
       </MtCollapse>
-      <MtCollapse title="1.2 — Match history" sub="1,900 matches, five seasons">
-        <div>Team ratings are fitted on every Premier League match from 2021/22 to 2025/26, time-decayed. Historical per-gameweek data comes from the MIT-licensed <code>vaastav/Fantasy-Premier-League</code> archive.</div>
-        <MtNote>FBref is <b>not</b> used. Opta terminated Sports Reference's licence in January 2026 and the advanced data was deleted, so that route is closed for anything new.</MtNote>
+      <MtCollapse title="1.2 — Team ratings" sub="this season, leaning on last season">
+        <div>Each club gets an attack and a defence factor, adjusted for the opponents and venues it has faced. They come from this season&rsquo;s matches, using Opta expected goals from the FPL API.</div>
+        <div style={{ marginTop:8 }}>Those factors are blended with last season&rsquo;s, regressed by how much a rating carries from one season to the next (attack 0.74, defence 0.64, measured 2023/24 → 2025/26). After five games, this season carries <b style={{color:"#fff"}}>26%</b> of the attack rating and <b style={{color:"#fff"}}>20%</b> of the defence rating. Promoted sides start from the average of the three relegated sides. The home factor (×1.227 home/away) and the variance components come from 2025/26 in the MIT-licensed <code>vaastav/Fantasy-Premier-League</code> archive.</div>
+        <MtNote>Why the prior, with evidence. Replaying 2025/26, ratings fitted at GW5 predicted GW6–10 team xG better with last season as the prior than shrunk to the league average: mean squared error 0.693 against 0.700, and the gap widens with later fits (0.552 against 0.656 at GW8). Checked against the GW6 Kalshi prices, the change lifted the model&rsquo;s agreement with the market from a correlation of 0.36 to 0.84. It was not tuned to the market.</MtNote>
       </MtCollapse>
-      <MtCollapse title="1.3 — Bookmaker odds" sub="optional, and the strongest single input">
-        <div>When supplied, closing odds are de-vigged using <b>Shin's method</b> and solved jointly across the 1X2 and over/under markets for each side's expected goals. The published evidence is consistent that the closing market beats every statistical model on match outcomes.</div>
-        <div style={{ marginTop:8 }}>Because odds only exist a match or two ahead, the weight on the market <b style={{color:"#fff"}}>decays with horizon</b> — about 0.80 for the next gameweek, falling to near zero by GW+5, where the fitted goal model carries the projection instead.</div>
+      <MtCollapse title="1.3 — Kalshi and Understat" sub="the market for next week, shots for everything else">
+        <div>Kalshi&rsquo;s three-way and total-goals markets for the next gameweek are solved jointly for each side&rsquo;s expected goals. Mid prices are normalised to sum to one. Those rates <b style={{color:"#fff"}}>replace the model for that gameweek</b>. Kalshi lists total-goals markets only for the imminent gameweek, so later gameweeks are the model. A fixture with thin three-way volume is flagged as low confidence.</div>
+        <div style={{ marginTop:8 }}>Understat&rsquo;s per-shot data (situation, body part, location) supplies the penalty share of each player&rsquo;s xG, the set-piece targeting panel and shots in the box.</div>
+        <MtNote>FBref is <b>not</b> used. It sits behind bot verification.</MtNote>
       </MtCollapse>
 
       <MtH>How xPts is calculated</MtH>
@@ -1825,31 +1828,48 @@ function MethodTab({ analytics }) {
         ]} />
         <MtNote>Goalkeeper goals are worth 10 — unusual, and easy to miss. Defensive contribution is a capped 2 points at a hard threshold: 10 combined clearances, blocks, interceptions and tackles for defenders; 12 including ball recoveries for midfielders and forwards. Goalkeepers are not eligible.</MtNote>
       </MtCollapse>
-      <MtCollapse title="2.2 — Expected minutes" sub="a fitted model, not a heuristic">
-        <div>This is the single biggest driver of variance in FPL, so it is modelled rather than assumed. The problem is framed as supervised learning — pre-season state to realised early-season minutes — and trained on three seasons, 2,510 player-seasons:</div>
-        <MtFormula>{`P(nailed starter)   AUC 0.856
-expected minutes    RMSE 25.0 min/game  (target sd 33.6)`}</MtFormula>
-        <div>Validated leave-one-season-out, then isotonic-calibrated because the top decile over-predicted. Features are only what a pre-season snapshot contains: prior minutes and starts, price, price rank within club and position, ownership, availability flag, position.</div>
-        <MtNote><b>These numbers were 0.944 and 17.2 until an audit found the training set was leaking.</b> It paired each season's end-of-season snapshot with that same season's first six gameweeks, so the <code>minutes</code> feature contained the target — correlation exactly 1.0. Leave-one-season-out could not catch it, because the leak was inside each row rather than across rows. Rebuilt as prior-season totals → next-season GW1–6, the honest model explains about 45% of the variance in early-season minutes rather than 70%. Every figure elsewhere in this tab now comes from the clean harness.</MtNote>
-        <MtNote>Players who joined a new club since June have their expected minutes shrunk 25% toward the positional median — last season's minutes were earned somewhere else, and their role is unproven.</MtNote>
+      <MtCollapse title="2.2 — Expected minutes" sub="recent starts, then a club budget">
+        <div>Start probability is set per gameweek from the player&rsquo;s starts in the last four. It uses the rate at which 2025/26 players with the same record started each of the following five gameweeks, measured at early-season points:</div>
+        <MtTable head={["Starts in last 4","next GW","GW+5"]} rows={[
+          ["4","0.88","0.82"],["3","0.63","0.62"],["2","0.45","0.46"],["1","0.38","0.38"],["0, with a sub appearance","0.16","0.19"],["0, no appearance","0.01","0.02"],
+        ]} />
+        <div style={{ marginTop:8 }}>That is multiplied by availability:</div>
+        <ul style={{ margin:"8px 0", paddingLeft:18 }}>
+          <li>For the next gameweek, any flagged player uses FPL&rsquo;s own chance of playing.</li>
+          <li>After that, an injured player returns on the date in the news, and a suspended player the day after the date given.</li>
+        </ul>
+        <div>Everything is then scaled within each club so keeper starts sum to one and outfield starts to ten, capped at 97% of availability. Before that budget step, the table placed only 203 of the 220 starts a gameweek actually has.</div>
+        <div style={{ marginTop:8 }}>P(60+ minutes | start) is the player&rsquo;s own rate, shrunk toward his position&rsquo;s (2025/26: GK 0.995, DEF 0.944, MID 0.906, FWD 0.915).</div>
+        <MtNote>The weak spot: a first-choice player back from injury has no recent starts, so he is under-projected until he plays. Team news is not an input yet.</MtNote>
       </MtCollapse>
-      <MtCollapse title="2.3 — Fixture difficulty is not a rating" sub="it is a model parameter">
-        <div>There is no difficulty multiplier anywhere in the scoring path. Opponent strength enters <b style={{color:"#fff"}}>inside</b> a Dixon–Coles bivariate Poisson goal model:</div>
-        <MtFormula>{`log λ_home = μ + att[home] − def[away] + γ + β·FDR
-log λ_away = μ + att[away] − def[home]     + β·FDR`}</MtFormula>
-        <div>The opponent's defence rating is <b>subtracted from</b> your attack rating on the log scale, so it acts multiplicatively — already home/away split, already estimated with a standard error. Clean-sheet probability then falls out as <MtO>e^(−λ_opponent)</MtO> with the Dixon–Coles low-score correction applied.</div>
-        <div style={{ marginTop:8 }}>Fitted on 1,900 matches with a 210-day decay half-life and ridge shrinkage. The official FDR is included as a covariate, not as the metric — it carries genuine pre-season expert information about transfers and managerial change that a purely results-based model cannot see.</div>
-        <MtNote>Why this matters: P(clean sheet) is convex in opponent strength. A linear 1–5 difficulty scale is not, and the error runs to 11 percentage points through the middle of the range — around 0.46 points per match for a defender.</MtNote>
+      <MtCollapse title="2.3 — Attacking rates" sub="last season does most of the work">
+        <div>Non-penalty xG/90 and xA/90 come from Opta via the FPL API.</div>
+        <div style={{ marginTop:8 }}><b style={{color:"#fff"}}>Players with 900+ minutes last season</b> lean on that season. The weights were fitted on 2024/25:</div>
+        <ul style={{ margin:"8px 0", paddingLeft:18 }}>
+          <li>xG: this season&rsquo;s first five games 0.10, last season 0.77, position mean 0.10</li>
+          <li>xA: 0.08, 0.62 and 0.26</li>
+        </ul>
+        <div>Out of sample on 2025/26 they cut the error by 6.7% for xG and 8.0% for xA, compared with using this season alone.</div>
+        <div style={{ marginTop:8 }}><b style={{color:"#fff"}}>Everyone else</b> is shrunk toward the minutes-weighted position mean by the measured five-game reliability: 0.65 for xG, 0.61 for xA.</div>
+        <div style={{ marginTop:8 }}>A player&rsquo;s rate is scaled by his team&rsquo;s projected xG for the fixture, relative to the team&rsquo;s average so far. Two conversions, both measured on 2025/26, turn the result into points:</div>
+        <ul style={{ margin:"8px 0", paddingLeft:18 }}>
+          <li>Goals: 0.943 goals per xG.</li>
+          <li>Assists: 1.379 FPL assists per xA. FPL&rsquo;s 2025/26 assist rules credit about 0.93 assists per goal, far more than xA does.</li>
+        </ul>
       </MtCollapse>
-      <MtCollapse title="2.4 — Non-linear terms are integrated, not approximated" sub="the detail most models get wrong">
-        <div>The goals-conceded penalty is −⌊n/2⌋, which is a step function. Evaluating it at the mean rather than over the distribution gives the wrong answer, sometimes dramatically:</div>
-        <MtFormula>{`E[−⌊N/2⌋]  = −0.610        summed over the distribution
-−⌊E[N]/2⌋  =  0.000        evaluated at the mean`}</MtFormula>
-        <div>Same logic governs the 60-minute appearance threshold, the defensive-contribution threshold and bonus. Every one is summed over its full distribution.</div>
+      <MtCollapse title="2.4 — Fixture difficulty is a goal rate" sub="not a 1–5 scale">
+        <div>There is no difficulty multiplier anywhere in the scoring path. A fixture&rsquo;s expected goals is:</div>
+        <MtFormula>{`xG_for = league mean × attack[team] × defence[opponent] × venue
+P(clean sheet) = e^(−λ_against)     λ on the goals scale (0.92 goals per xG this season)`}</MtFormula>
+        <MtNote>P(clean sheet) is convex in opponent strength. A linear 1–5 scale is not, and the error runs to about 11 percentage points through the middle of the range.</MtNote>
       </MtCollapse>
-      <MtCollapse title="2.5 — Penalties are a role, not a skill" sub="separated from open play">
-        <div>The API's <code>expected_goals</code> includes penalties, so a designated taker's rate carries roughly 0.087 xG/90 that belongs to the <b>job</b> — and it stays attached to him after he loses it, while his replacement inherits nothing.</div>
-        <div style={{ marginTop:8 }}>The two halves are therefore treated differently: open play is a skill estimate and is shrunk toward the positional mean; the penalty term is a role and is not shrunk. Worth about <MtO>16.5 points a season</MtO>, and it moves with the job.</div>
+      <MtCollapse title="2.5 — Thresholds are integrated, not approximated" sub="the detail most models get wrong">
+        <div>Goals conceded (−1 per two), saves (+1 per three) and the defensive-contribution threshold are all step functions. Evaluating a step function at the mean gives the wrong answer, so each is taken over its distribution:</div>
+        <MtFormula>{`E[⌊N/2⌋] = λ/2 − (1 − e^(−2λ))/4          N ~ Poisson(λ)
+E[⌊S/3⌋] = Σ_k P(S ≥ 3k)
+P(DefCon) = P(count ≥ 10 or 12), negative binomial, at expected minutes`}</MtFormula>
+        <div style={{ marginTop:8 }}>Bonus is a fixed pot of 6.35 points a match (6.37 in 2025/26). It is shared out by a bonus-per-start curve fitted on this season&rsquo;s reworked BPS, which now favours keepers over centre-backs.</div>
+        <div style={{ marginTop:8 }}>Penalties are a role, not a skill. Each player&rsquo;s penalty share of xG comes from Understat&rsquo;s shot data and is removed from his rate. The first-choice taker gets 0.10 penalties per start at 0.76 conversion. A starting keeper gets penalty saves worth 0.09 penalties a match × 17.6% saved × 5 points, the save rate derived from 2025/26.</div>
       </MtCollapse>
 
       <MtCollapse title="2.6 — Reading the value columns" sub="why cheap keepers top a points-per-million table">
@@ -1869,23 +1889,34 @@ log λ_away = μ + att[away] − def[home]     + β·FDR`}</MtFormula>
         <MtNote>Rule going forward: a second scoring formula in the client is a second model, and it will drift from the first one silently.</MtNote>
       </MtCollapse>
 
-      <MtCollapse title="2.8 — Corrections from the end-to-end audit" sub="what was wrong and what it was worth">
-        <div>Four defects found reviewing the pipeline against the live rules and the match archive:</div>
-        <MtTable head={["Defect","Effect","Status"]} rows={[
-          ["Expected minutes were unconstrained","A team plays 990 player-minutes a match. The model's per-team totals ranged 778–1171, a 50% relative distortion between clubs with no football in it.","Rescaled within club, capped at 90 per player"],
-          ["Promoted sides had no parameters","No match history ⇒ att = dfn = 0, which reads as an average Premier League team. Over four promotion cohorts the model over-rated promoted attacks by 0.25 goals a game (p = 0.013).","Log-scale offset, −27.6% attack RMSE leave-one-season-out"],
-          ["Ipswich Town ≠ Ipswich","A name mismatch between the fixture table and the match archive threw away their 2024/25 season and treated them as a brand-new club.","Aliased"],
-          ["Two scoring terms missing","game_config carries penalties_missed −2 and red_cards −3. Neither was in the projection; the penalty term lands only on takers, who were being credited the upside of the same penalties.","Added"],
-          ["The squad builder could not afford a premium","It filled GK → DEF → MID → FWD greedily, so forwards were priced last with the money already gone: a £15.5m striker was rejected in every formation while the XI finished ~£17m under budget.","Replaced with an exact cost bound, seeded runs per premium, and a 1- and 2-swap hill-climb"],
+      <MtCollapse title="2.8 — What changed for GW6" sub="and what the first test said">
+        <MtTable head={["Change","Why"]} rows={[
+          ["Team prior: league average → last season, regressed","Better on the 2025/26 replay; agreement with Kalshi rose from 0.36 to 0.84"],
+          ["Player rates lean on last season","−6.7% (xG) and −8.0% (xA) out-of-sample error on 2025/26"],
+          ["Start probability: one map → per-gameweek map plus club budget","Only 203 of 220 starts were being placed"],
+          ["Goals conceded and saves: linear → exact expectation of the step","The linear version overstated the penalty by ~0.2 points a match for defenders and the save points by ~0.3 for keepers"],
+          ["Shrinkage target: position median → minutes-weighted mean","The median threw away about a third of the league's assist mass"],
+          ["Bonus scaled to a fixed pot; P(60+) from each player's own record","Bonus ran ~22% light; P(60+) was a crude 0.88"],
+          ["Level correction on skill components only (DEF ×1.06, MID ×1.05, FWD ×0.93, GK none)","Appearance and clean-sheet points keep their physical limits"],
         ]} />
-        <MtNote>Honest accounting: replaying 2025/26 GW1–6, these corrections did <b>not</b> measurably improve player-level accuracy (Spearman 0.6835 → 0.6834, paired t on absolute error p = 0.58). That is expected — the 2025/26 snapshot's per-team minutes already summed to 956 of 990, so the validation season barely contains the defect being fixed, and only 3 of 20 clubs are affected by the promotion correction. What did improve is internal consistency: summed player xG against team λ went from 0.80 to 1.03 excluding promoted sides. The corrections are justified by the rules and the mechanism, not by a win on the replay.</MtNote>
+        <MtNote>The test, on GW5, which the model had not seen. Rank correlation with points among the 220 starters:
+          <ul style={{ margin:"6px 0 0", paddingLeft:18 }}>
+            <li>this model 0.19 (95% CI on the gap to the previous version +0.003 to +0.128)</li>
+            <li>the 18 Sep version 0.13</li>
+            <li>the old v1 model 0.11</li>
+            <li>last-four form 0.06</li>
+            <li>price −0.01</li>
+          </ul>
+          <div style={{ marginTop:6 }}>Two caveats. Some of the changes were chosen after seeing GW1–5 totals. And one gameweek is one gameweek.</div>
+        </MtNote>
       </MtCollapse>
       <MtCollapse title="2.9 — Where the model is blind" sub="read this before trusting a number">
         <ul style={{ margin:"8px 0", paddingLeft:18, lineHeight:1.7 }}>
-          <li><b>Coventry, Hull and Ipswich Town</b> have no usable Premier League history. Their goal model is the official FDR and nothing else, and their players' per-90 rates are positional priors rather than their own. Summed player xG covers only 15–23% of those clubs' team λ. Anything the table says about them is a prior, not a forecast.</li>
-          <li><b>Bookmaker odds are not applied</b> in the deployed projections. The team backtest put 0.807 weight on the closing market for next-gameweek forecasts; none of that is in these numbers.</li>
-          <li><b>The player pool is a snapshot.</b> Registration runs to the September deadline, so squads are incomplete and nine clubs are flagged <MtO>xMINS ?</MtO> — their minutes could not be corrected in full.</li>
-          <li><b>Bonus is last season's realised rate</b>, so a player who out-performed his xG last season carries an inflated bonus estimate on top of a shrunk goal estimate.</li>
+          <li><b>Team news is not an input.</b> Rotation surprises and returning starters are invisible until they show up in the starts record.</li>
+          <li><b>Promoted sides and new signings</b> have no last-season Premier League rate. Theirs rests on five games and the position mean.</li>
+          <li><b>Clean sheets ran about 30% above the goal rates through GW5.</b> The model was not tuned to that. If it persists, defenders and keepers are under-projected.</li>
+          <li><b>No double or blank gameweek handling.</b> There are none in GW6–10.</li>
+          <li><b>Bonus is a rank statistic</b> across 22 players. This uses an expectation curve, not a simulation of the ranking.</li>
         </ul>
       </MtCollapse>
 
@@ -1893,31 +1924,14 @@ log λ_away = μ + att[away] − def[home]     + β·FDR`}</MtFormula>
       <div style={{ fontSize:13, color:"#cbd5e1", lineHeight:1.7, marginBottom:10 }}>
         Stated plainly, because a model that only advertises its strengths is not much use.
       </div>
-      <MtCollapse title="Its ranking edge does not convert into squad points" sub="three seasons, strictly out of sample">
-        <div>Refitting the whole pipeline before each season's GW1 deadline and scoring GW1–GW6 over 2023/24, 2024/25 and 2025/26 — the model ranks players significantly better than anything simple:</div>
-        <MtTable head={["Spearman vs realised GW1–6","all players","featured only","projected starters"]} rows={[
-          ["Model xPts","0.696","0.500","0.348"],
-          ["Template (most owned at GW1)","0.486","0.457","0.384"],
-          ["Last season's points","0.502","0.371","0.334"],
-          ["Price","0.499","0.313","0.324"],
-        ]} />
-        <div style={{ marginTop:8 }}>Paired on absolute error, pooled n = 1,964, that is <MtO>t = −5.63, p = 2 × 10⁻⁸</MtO> in the model's favour. But read across the row. <b style={{color:"#fff"}}>The advantage is almost entirely in knowing who plays.</b> Restricted to players the model already expects to start — the pool you actually pick from — ownership ranks better than the model does.</div>
-        <div style={{ marginTop:8 }}>So at squad level the two are indistinguishable. A pre-season XI picked by the model returned <MtO>313</MtO> points on average across the three seasons against the template's <MtO>322</MtO>, with the model holding the better floor (275 against 238). Perfect hindsight was 514; random was 114.</div>
-        <MtNote>Three seasons is three observations. The player-ranking result is established; the squad-level difference is not.</MtNote>
-      </MtCollapse>
       <MtCollapse title="Expected minutes is the binding constraint" sub="and there is a hard ceiling on it">
-        <div>The team sheet arrives about an hour <b>after</b> the deadline. Every deadline-time minutes model is estimating something that becomes observable immediately after it stops being actionable. That is a structural feature of the game, not a modelling failure — and it is why commercial services with human curation of press conferences retain an edge on low-return players.</div>
-      </MtCollapse>
-      <MtCollapse title="Deep-lying players are under-predicted" sub="measured, cause unknown">
-        <div>Players with high defensive volume for their position score about 1.8 points more per standard deviation over six gameweeks than projected (p = 0.020). Overdispersion in the defensive-contribution counts and bonus accrual have both been ruled out as the cause. This is an open problem, not a solved one.</div>
+        <div>The team sheet arrives about an hour <b>after</b> the deadline. Any deadline-time minutes model is estimating something that becomes observable just after it stops being actionable. That is a feature of the game, not a modelling failure.</div>
       </MtCollapse>
       <MtCollapse title="Other known approximations" sub="the honest list">
         <ul style={{ margin:"8px 0", paddingLeft:18, lineHeight:1.7 }}>
-          <li>Bonus uses shrunk empirical per-90 means, not a within-fixture BPS rank simulation. Bonus is a rank statistic across all 22 players, which this does not model.</li>
           <li>The squad optimiser has no covariance term, so it does not know when it is stacking correlated risk.</li>
-          <li>Defensive contribution is fitted on a single season, under a BPS regime that was retuned underneath it for 2026/27.</li>
-          <li>Team xG is not used. The columns exist from 2022/23 but are empty for that season's first 19 gameweeks, so usable history is too thin to fit on.</li>
-          <li>No chips, price changes, transfer economy, or double/blank gameweek handling yet.</li>
+          <li>Within a match, players are simulated independently, apart from shared goals against and bonus following returns.</li>
+          <li>No chips, price changes or multi-week transfer planning in the model itself. The Planner counts hits only.</li>
         </ul>
       </MtCollapse>
       <MtCollapse title="A cautionary result from the predecessor" sub="why calibration is checked, not assumed">
@@ -1936,7 +1950,7 @@ log λ_away = μ + att[away] − def[home]     + β·FDR`}</MtFormula>
           ["Optimisation horizon","GW1 only / GW1–3 / GW1–6 scored 329 / 294 / 313 on the same realised window, each winning once.","Within noise — ignore"],
           ["Money in the bank","£0–2m banked is free. Beyond that it costs ~3.5 points per £m over six gameweeks. Over GW1–8 only 6–7% of players rose at all and the biggest riser in three seasons was +£1.0m.","Spend it"],
         ]} />
-        <MtNote>The money-in-the-bank result rules out banking for price rises. It says nothing about banking for <b>transfer flexibility</b> — the ability to make the move you want without downgrading elsewhere — which a static-squad backtest cannot price.</MtNote>
+        <MtNote>These levers were measured with the previous model. They concern squad construction rather than the model, so they should carry over. The money-in-the-bank result rules out banking for price rises. It says nothing about banking for <b>transfer flexibility</b> — the ability to make the move you want without downgrading elsewhere — which a static-squad backtest cannot price.</MtNote>
       </MtCollapse>
 
       <MtH>Recommended workflow</MtH>
@@ -1950,8 +1964,8 @@ log λ_away = μ + att[away] − def[home]     + β·FDR`}</MtFormula>
 
       <MtH>tucheliban's FPL SCOUT</MtH>
       <div style={{ fontSize:12, color:"#64748b", lineHeight:1.7 }}>
-        Data: official FPL API · vaastav/Fantasy-Premier-League (MIT) · optional bookmaker closing odds<br/>
-        Model: Python (Dixon–Coles, scikit-learn, SciPy MILP)<br/>
+        Data: official FPL API · Understat · Kalshi · vaastav/Fantasy-Premier-League (MIT)<br/>
+        Model: Python (pandas, SciPy) · Kalshi · Understat<br/>
         Frontend: React + Vite · deployed on Cloudflare Pages
       </div>
       <div style={{ textAlign:"right", fontSize:11, fontStyle:"italic", color:"#475569", marginTop:18 }}>it's coming home 🏴󠁧󠁢󠁥󠁮󠁧󠁿</div>
@@ -2000,9 +2014,11 @@ const MATCHDAY_DEADLINES = [
   { label: "GW7 Deadline",  datetime: "2026-10-17T10:00:00Z" },
   { label: "GW8 Deadline",  datetime: "2026-10-23T17:30:00Z" },
   { label: "GW9 Deadline",  datetime: "2026-10-31T11:00:00Z" },
-  { label: "GW10 Deadline", datetime: "2026-11-07T13:30:00Z" },
+  { label: "GW10 Deadline", datetime: "2026-11-06T18:30:00Z" },
+  { label: "GW11 Deadline", datetime: "2026-11-21T11:00:00Z" },
+  { label: "GW12 Deadline", datetime: "2026-11-27T18:30:00Z" },
 ];
-const MD_FULL = Object.fromEntries(Array.from({length:10},(_,i)=>[`GW${i+1} Deadline`,`Gameweek ${i+1}`]));
+const MD_FULL = Object.fromEntries(Array.from({length:12},(_,i)=>[`GW${i+1} Deadline`,`Gameweek ${i+1}`]));
 const pad2 = n => String(n).padStart(2, "0");
 
 function DeadlineBanner({ mobile }) {
@@ -2076,7 +2092,7 @@ function NewsTab({ news, mobile }) {
       <div style={{ display:"flex", alignItems:"baseline", gap:10, flexWrap:"wrap" }}>
         <span style={{ fontSize:17, fontWeight:800, color:"#fff" }}>📡 LIVE INTEL</span>
         <span style={{ fontSize:12, fontWeight:700, color:stale.c }}>{stale.t}</span>
-        {gen && <span style={{ fontSize:11, color:DIM }}>updated {new Date(gen).toLocaleString("en-GB",{ timeZone:"Asia/Kuala_Lumpur", day:"numeric", month:"short", hour:"2-digit", minute:"2-digit" })} MYT</span>}
+        {gen && <span style={{ fontSize:11, color:DIM }}>updated {new Date(gen).toLocaleString("en-GB",{ timeZone:"Europe/London", day:"numeric", month:"short", hour:"2-digit", minute:"2-digit", timeZoneName:"short" })}</span>}
       </div>
       <div style={{ fontSize:11, color:"#475569", marginTop:2 }}>Refreshes every 3 hours</div>
     </div>
@@ -2442,7 +2458,7 @@ function FixturesTab({ pool, mobile }) {
         Cell shows the opponent and the rate. Hover for both rates plus the clean-sheet probability.
         Colour is a percentile ramp across every club and gameweek on screen, so it is a comparison
         within this window rather than an absolute scale. {gwLabel(0)} rates are anchored on Kalshi;
-        later gameweeks are the model alone, and the model ran about 25% hot on goals in {gwLabel(-1)}.
+        later gameweeks are the model alone — this season&rsquo;s games blended with last season&rsquo;s ratings.
       </div>
     </div>
   );
@@ -2463,8 +2479,9 @@ function PlannerTab({ pool, mobile, watch, toggleWatch }) {
   const [captain, setCaptain] = useState(init.captain ?? null);
   const [viceCaptain, setViceCaptain] = useState(init.viceCaptain ?? null);
   const [transfers, setTransfers] = useState(init.transfers || 0);
+  const [freeT, setFreeT] = useState(init.freeT || 1);   // banked free transfers, 1-5
   const [pendingOut, setPendingOut] = useState(0);   // removals from a full squad awaiting a replacement
-  const [md, setMd] = useState(NEXT_MD);
+  const [md, setMd] = useState(() => NEXT_MD);
   const [pickPos, setPickPos] = useState(null);
   const [pickQ, setPickQ] = useState("");
   const [pickMax, setPickMax] = useState("");   // optional max-price cap in the picker
@@ -2477,8 +2494,8 @@ function PlannerTab({ pool, mobile, watch, toggleWatch }) {
   const [subbingId, setSubbingId] = useState(null);  // starter being subbed out (awaiting bench pick)
 
   useEffect(() => {
-    try { localStorage.setItem(PL_KEY, JSON.stringify({ squad, starters, captain, viceCaptain, transfers, budget })); } catch { /* private mode */ }
-  }, [squad, starters, captain, viceCaptain, transfers, budget]);
+    try { localStorage.setItem(PL_KEY, JSON.stringify({ squad, starters, captain, viceCaptain, transfers, freeT, budget })); } catch { /* private mode */ }
+  }, [squad, starters, captain, viceCaptain, transfers, freeT, budget]);
 
   const sp = squad.map(id => byId[id]).filter(Boolean);
   const spent = +sp.reduce((s, p) => s + p.price, 0).toFixed(1);
@@ -2721,7 +2738,7 @@ function PlannerTab({ pool, mobile, watch, toggleWatch }) {
       const node = document.getElementById("planner-export");
       const canvas = await h2c(node, { backgroundColor: "#0d1829", scale: 2 });
       const blob = await new Promise(res => canvas.toBlob(res, "image/png"));
-      const file = new File([blob], "fpl-planner-gw1-3.png", { type: "image/png" });
+      const file = new File([blob], `fpl-planner-${spanLabel().replace(/[^A-Za-z0-9]+/g, "-")}.png`, { type: "image/png" });
       const download = () => { const a = document.createElement("a"); a.download = file.name; a.href = URL.createObjectURL(blob); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
       // mobile: open the share sheet (→ "Save to Photos"); desktop or unsupported: download to Files
       if (mobile && navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -2732,7 +2749,7 @@ function PlannerTab({ pool, mobile, watch, toggleWatch }) {
     setPngBusy(false);
   };
 
-  const transferHit = Math.max(0, transfers - 2) * 4;
+  const transferHit = Math.max(0, transfers - freeT) * 4;
   const POS_ORDER = ["GK", "DEF", "MID", "FWD"];
   const btn = (active) => ({ padding: "7px 12px", borderRadius: 6, fontFamily: "inherit", fontSize: 12, cursor: "pointer", border: `1px solid ${active ? "#f97316" : BORDER}`, background: active ? "#f9731618" : "transparent", color: active ? "#f97316" : DIM });
 
@@ -2806,7 +2823,7 @@ function PlannerTab({ pool, mobile, watch, toggleWatch }) {
           <button onClick={exportPng} disabled={!starters.length || pngBusy} style={btn(false)}>{pngBusy ? "…rendering" : `📸 Save PNG (${HORIZON} GWs)`}</button>
           <button onClick={() => { if (confirm("Clear your whole squad?")) { setSquad([]); setStarters([]); setCaptain(null); setViceCaptain(null); setTransfers(0); setPendingOut(0); setSubbingId(null); setMenuId(null); } }} style={{ ...btn(false), color: "#ff6b6b", borderColor: "#ef444455" }}>Clear</button>
         </div>
-        {squad.length >= 15 && <div style={{ fontSize: 11, color: DIM, marginTop: 8 }}>Transfers made: <b style={{ color: "#fff" }}>{transfers}</b> · 2 free/MD, then −4 each → projected hit <b style={{ color: transferHit ? "#ef4444" : "#4ade80" }}>−{transferHit}</b> · <button onClick={() => setTransfers(0)} style={{ background: "none", border: "none", color: "#f97316", cursor: "pointer", fontSize: 11, padding: 0 }}>reset (new gameweek)</button></div>}
+        {squad.length >= 15 && <div style={{ fontSize: 11, color: DIM, marginTop: 8 }}>Transfers made: <b style={{ color: "#fff" }}>{transfers}</b> · free transfers <select value={freeT} onChange={e => setFreeT(+e.target.value)} style={{ background: "#0a1322", color: "#fff", border: `1px solid ${BORDER}`, borderRadius: 4, fontSize: 11, fontFamily: "inherit" }}>{[1, 2, 3, 4, 5].map(k => <option key={k} value={k}>{k}</option>)}</select>, then −4 each → projected hit <b style={{ color: transferHit ? "#ef4444" : "#4ade80" }}>−{transferHit}</b> · <button onClick={() => setTransfers(0)} style={{ background: "none", border: "none", color: "#f97316", cursor: "pointer", fontSize: 11, padding: 0 }}>reset (new gameweek)</button></div>}
       </div>
 
       <ScreenshotImport pool={pool} onApply={applyImport} mobile={mobile} />
@@ -2996,7 +3013,7 @@ function PlannerTab({ pool, mobile, watch, toggleWatch }) {
 
 // ─── TAB: ODDS (model-implied match + scorer/assist probabilities, GW1–3) ─────────
 function OddsTab({ pool, lineups, mobile }) {
-  const [md, setMd] = useState(NEXT_MD);
+  const [md, setMd] = useState(() => NEXT_MD);
   if (!pool || !pool.length) return <div style={{ color: DIM }}>No data.</div>;
   const teams = {};
   pool.forEach(p => {
@@ -3028,7 +3045,7 @@ function OddsTab({ pool, lineups, mobile }) {
   return (
     <div>
       <div style={{ fontSize: 16, fontWeight: 800, color: "#fff" }}>🎲 Match Odds & Scorer Probabilities</div>
-      <div style={{ fontSize: 11, color: DIM, marginBottom: 10 }}>Model-implied probabilities (Poisson on the xG/xA model) — not bookmaker lines. Group stage · {matches.length} fixtures.</div>
+      <div style={{ fontSize: 11, color: DIM, marginBottom: 10 }}>Model-implied probabilities (Poisson on the xG/xA model) — not bookmaker lines. {gwLabel(md)} · {matches.length} fixtures.</div>
       <div style={{ display: "flex", gap: 4, marginBottom: 12, alignItems: "center" }}>
         {GW_IDX().map(i => <button key={i} onClick={() => setMd(i)} style={{ padding: "7px 16px", borderRadius: 6, fontFamily: "inherit", fontSize: 13, cursor: "pointer", fontWeight: md === i ? 700 : 400, border: `1px solid ${md === i ? "#f97316" : BORDER}`, background: md === i ? "#f9731618" : "transparent", color: md === i ? "#f97316" : DIM }}>{gwLabel(i)}</button>)}
         <span style={{ marginLeft: "auto", fontSize: 11, color: DIM }}>{gwDateLabel(md)}</span>
@@ -3191,11 +3208,11 @@ function HomeTab({ d, mobile }) {
         </span>
       </div>
       <div style={{ fontSize: 10.5, color: "#475569", marginBottom: 14, lineHeight: 1.6, fontFamily: MONO }}>
-        form read through GW{M.data_through} ({M.data_through} games) — reliability of that sample:
-        {" "}team xG <span style={{ color: DIM }}>{R.xg}</span>
-        {" · "}team xGC <span style={{ color: DIM }}>{R.xgc}</span>
-        {" · "}DefCon rate <span style={{ color: H_GREEN }}>{R.defcon}</span>
-        <span style={{ color: "#334155" }}> — trust the DefCon column about three times as far as the defensive one.</span>
+        form read through GW{M.data_through} ({M.data_through} games) — weight on this season against last season&rsquo;s rating:
+        {" "}team attack <span style={{ color: DIM }}>{R.xg}</span>
+        {" · "}team defence <span style={{ color: DIM }}>{R.xgc}</span>
+        {" · "}DefCon rate persistence <span style={{ color: H_GREEN }}>{R.defcon}</span>
+        <span style={{ color: "#334155" }}> — five games still move a team rating only about a quarter of the way.</span>
       </div>
 
       {/* ── 01 next gameweek ── */}
@@ -3242,7 +3259,7 @@ function HomeTab({ d, mobile }) {
             <div style={{ display: "flex", gap: 3, alignItems: "center", flexWrap: "wrap" }}>
               {t.fx.map(f => (
                 <span key={f.gw}
-                  title={`GW${f.gw} ${f.ha} v ${f.opp} — ${f.xgf.toFixed(2)} xG for, ${f.xga.toFixed(2)} against, ${Math.round(f.pcs * 100)}% clean sheet`}
+                  title={`GW${f.gw} ${f.ha} v ${f.opp} — ${f.xgf.toFixed(2)} expected goals for, ${f.xga.toFixed(2)} against, ${Math.round(f.pcs * 100)}% clean sheet`}
                   style={{ fontSize: 9.5, padding: "2px 5px", borderRadius: 3, fontFamily: MONO, whiteSpace: "nowrap",
                     background: fxChip(att ? f.xgf : f.xga, lo, hi, !att), color: TEXT }}>
                   {f.opp}{f.ha === "A" ? <span style={{ opacity: .55 }}>·a</span> : ""}
@@ -3607,7 +3624,7 @@ export default function App() {
             <span style={{ marginLeft:"auto" }}><UrlBadge /></span>
           </div>
           <div style={{ fontSize:mobile?10:11, color:"#475569", marginTop:3, fontStyle:"italic" }}>makscouthijau — .uk because that was the cheapest domain</div>
-          <div style={{ fontSize:mobile?11:12, color:DIM, marginTop:4 }}>Expected-points engine · {rawPlayers.length} players · Dixon–Coles + fitted xMins · {spanLabel()}</div>
+          <div style={{ fontSize:mobile?11:12, color:DIM, marginTop:4 }}>Expected-points engine · {rawPlayers.length} players · team model with last-season prior + Kalshi next-GW anchor · {spanLabel()}</div>
         </div>
       </div>
 
