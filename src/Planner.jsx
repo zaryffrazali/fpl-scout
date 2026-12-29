@@ -214,7 +214,13 @@ const PL_KEY = "fpl_planner_v1";
 export default function PlannerTab({ pool, mobile, watch, toggleWatch }) {
   const byId = useMemo(() => { const m = {}; (pool || []).forEach(p => { m[p.id] = p; }); return m; }, [pool]);
   const load = () => { try { return JSON.parse(localStorage.getItem(PL_KEY)) || {}; } catch { return {}; } };
-  const init = load();
+  // A saved squad can hold players who have since left the data. Drop them, or the page crashes on every visit.
+  const [init] = useState(() => {
+    const d = load(), known = a => [...new Set((Array.isArray(a) ? a : []).map(Number))].filter(id => byId[id]);
+    const squad = known(d.squad).slice(0, 15), starters = known(d.starters).filter(id => squad.includes(id)).slice(0, 11);
+    const role = id => starters.includes(Number(id)) ? Number(id) : null;
+    return { ...d, squad, starters, captain: role(d.captain), viceCaptain: role(d.viceCaptain) };
+  });
   const [squad, setSquad] = useState(init.squad || []);
   const [starters, setStarters] = useState(init.starters || []);
   const [captain, setCaptain] = useState(init.captain ?? null);
@@ -229,7 +235,7 @@ export default function PlannerTab({ pool, mobile, watch, toggleWatch }) {
   // Your real budget is squad value + bank, which drifts from £100m as prices move and is
   // computed from SELL prices, not the now_cost this file carries. So it is editable, and
   // going over it is allowed — the planner warns, it does not block. See addPlayer.
-  const [budget, setBudget] = useState(init.budget ?? PL_BUDGET);
+  const [budget, setBudget] = useState(Number.isFinite(init.budget) ? init.budget : PL_BUDGET);
   const [pngBusy, setPngBusy] = useState(false);
   const [menuId, setMenuId] = useState(null);        // pitch player whose action menu is open
   const [subbingId, setSubbingId] = useState(null);  // starter being subbed out (awaiting bench pick)

@@ -8,14 +8,17 @@ export function Squad({ ids, names, cap }) {
 }
 export default function Home({ s, players }) {
   const N = s.names, dl = s.deadlines.find(d => d[0] === s.gw)?.[1], late = dl && Date.now() > new Date(dl).getTime();
+  // A step goes once the last deadline it names has passed.
+  const open = p => { const g = Math.max(...(`${p.gw}`.match(/\d+/g) || [99]).map(Number)), d = s.deadlines.find(x => x[0] === g)?.[1]; return !d || Date.now() < new Date(d).getTime(); };
+  const plan = s.words.plan.filter(open), fhOpen = s.fh && open({ gw: s.fh.gw });
   const top = [...players].sort((a, b) => b.pts_balanced - a.pts_balanced).slice(0, 10);
   const market = s.next.every(r => r.s.startsWith("kalshi"));
   const form = [["xgi", "Expected goals and assists", "a game"], ["dc", "Defensive actions", "a game"], ["box", "Shots in the box", "a game"]];
   return <>
     <div className="between" style={{ alignItems: "flex-end", marginBottom: 28 }}><h1>Gameweek {s.gw}</h1>
       {dl && <b style={{ fontSize: 18 }}>{late ? "Deadline passed" : "Deadline"} {dayTime(dl)}</b>}</div>
-    <ol className="steps three">{s.words.plan.map(p => <li key={p.gw}><span>{p.gw}, {p.when}</span><b>{p.title}</b><p>{p.why}</p></li>)}</ol>
-    {s.fh && <section className="stack sec"><h2>Free Hit draft, GW{s.fh.gw}</h2>
+    {plan.length > 0 && <ol className="steps three">{plan.map(p => <li key={p.gw}><span>{p.gw}, {p.when}</span><b>{p.title}</b><p>{p.why}</p></li>)}</ol>}
+    {fhOpen && <section className="stack sec"><h2>Free Hit draft, GW{s.fh.gw}</h2>
       <p>{s.fh.xp} expected points, against {s.fh.own} for the current squad. Checked against prices and flags at the last update.</p>
       <Squad ids={s.fh.xi} names={N} cap={s.fh.cap} />
       <p className="small">Bench: {s.fh.bench.map(i => N[i][0]).join(", ")}.</p></section>}
